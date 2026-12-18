@@ -1,121 +1,116 @@
 <script>
 import { WiredCard, WiredButton, WiredIconButton } from 'wired-elements';
-import { createEventDispatcher } from 'svelte';
 import { contacts, groups, currentUser } from '../store/stores.js';
-import actions from '../store/actions'
+import actions from '../store/actions.js';
 import ContactList from '../lib/ContactList.svelte';
 import NewGroup from '../lib/NewGroup.svelte';
-import NewContact from '../lib/NewContact.svelte';
+import Icon from '../lib/Icon.svelte';
 
-const dispatch = createEventDispatcher();
+/** @type {{ onNavigateTo?: (groupId?: string) => void }} */
+let { onNavigateTo } = $props();
 
-let showNewGroup = false;
-let showNewContact = false;
+let showNewGroup = $state(false);
 
 function navigateBack() {
-  if(showNewGroup || showNewContact) {
+  if (showNewGroup) {
     showNewGroup = false;
-    showNewContact = false;
   } else {
-    dispatch('navigateTo', {});
+    onNavigateTo?.();
   }
 }
 
 function newConversation(user) {
-  let group = $groups.find(group => {
-    return group.members[user.id] && Object.keys(group.members).length <= 2;
-  })
+  let existingGroup = $groups.find(
+    (grp) => grp.groupType === 'dialog' && Boolean(grp.members?.[user.id])
+  );
 
-  if(!group) {
-    const usr1 = `${$currentUser['id']}`;
-    const usr2 = `${user['id']}`;
-
-    const newGroup = {
+  if (!existingGroup) {
+    const currentUserId = `${$currentUser.id}`;
+    const targetUserId = `${user.id}`;
+    const groupPayload = {
       avatar: user.avatar,
       description: 'private chat',
       groupType: 'dialog',
       lastMessage: '',
-      members: {[usr1]: 'admin', [usr2]: 'admin'},
+      members: { [currentUserId]: 'admin', [targetUserId]: 'admin' },
       name: user.name
-    }
-    group = actions.newGroup(newGroup);
+    };
+    existingGroup = actions.newGroup(groupPayload);
   }
-  dispatch('navigateTo', {id: group.id});
+
+  onNavigateTo?.(existingGroup.id);
 }
 
-function newGroup(group) {
+function handleCreateGroup(groupData) {
   showNewGroup = false;
-  const newGroup = actions.newGroup(group);
-  dispatch('navigateTo', {id: newGroup.id});
-}
-
-function newContact(contactId) {
-  showNewContact = false;
-  const newContact = actions.newContact(contactId);
-  dispatch('navigateTo', {});
+  const createdGroup = actions.newGroup(groupData);
+  onNavigateTo?.(createdGroup.id);
 }
 </script>
 
 <wired-card elevation="2" class="blah-new">
-  <wired-icon-button class="blah-new__back-button" on:click={navigateBack}>
-    <mwc-icon>arrow_back</mwc-icon>
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <wired-icon-button
+    class="blah-new__back-button"
+    aria-label="Go back"
+    onclick={navigateBack}
+  >
+    <Icon name="arrow_back" />
   </wired-icon-button>
-  New Chat
-  <br/>
-  {#if !(showNewGroup || showNewContact)}
-    <wired-button elevation="2" class="blah-new__new-group-button" on:click={() => showNewGroup = true}>
-      <div class="blah-new__card-content">
-        <wired-icon-button>
-          <mwc-icon>group</mwc-icon>
-        </wired-icon-button>
-        <p>New group</p>
-      </div>
+  <h2 class="blah-new__heading">{showNewGroup ? 'New Group' : 'New Chat'}</h2>
+  {#if !showNewGroup}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <wired-button
+      elevation="2"
+      class="blah-new__new-group-button"
+      onclick={() => (showNewGroup = true)}
+    >
+      <span class="blah-new__card-content">
+        <Icon name="group" />
+        <span class="blah-new__card-label">New group</span>
+      </span>
     </wired-button>
-    <ContactList contactList={$contacts} on:selectContact={(e) => newConversation(e.detail.contact)}/>
-  {:else if showNewGroup}
-    <NewGroup contacts={$contacts} on:newGroup={(e) => newGroup(e.detail)}/>
-  {:else if showNewContact}
-    <NewContact on:newContact={(e) => newContact(e.detail)}/>
+    <ContactList contactList={$contacts} onSelectContact={newConversation} />
+  {:else}
+    <NewGroup contacts={$contacts} currentUser={$currentUser} onNewGroup={handleCreateGroup} />
   {/if}
 </wired-card>
 
-<style lang="scss">
+<style>
 .blah-new {
   width: calc(100% - 20px);
   height: calc(100% - 20px);
+  position: relative;
+  overflow-y: auto;
+}
 
-  &__back-button {
-    position: absolute;
-    left: 0;
-    top: 0;
-  }
+.blah-new__back-button {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
 
-  &__icon {
-    height: 20px;
-    width: 20px;
-  }
-  &__new-group-button {
-    width: calc(100% - 20px);
-    margin-top: 20px;
-  }
+.blah-new__heading {
+  margin: 4px 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
 
-  &__new-contact-button {
-    width: calc(100% - 20px);
-  }
+.blah-new__new-group-button {
+  width: calc(100% - 20px);
+  margin-top: 20px;
+}
 
-  &__card-content {
-      height: 45px;
-      width: 280px;
-      display: flex;
-      cursor: pointer;
-      
-      p {
-        width: 100%;
-        height: 35px;
-        margin: 0;
-        padding: 5px;
-        text-align: center;
-      }
-    }
+.blah-new__card-content {
+  height: 36px;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.blah-new__card-label {
+  text-align: center;
 }
 </style>
