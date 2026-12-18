@@ -1,6 +1,15 @@
-import data from '../data/index';
+import { get } from 'svelte/store';
+import data from '../data/index.js';
 import { groups, chats, contacts, users, currentGroup, currentChat, currentUser } from './stores.js';
 
+/** @typedef {import('../data/local.js').User} User */
+/** @typedef {import('../data/local.js').Group} Group */
+/** @typedef {import('../data/local.js').Chat} Chat */
+/** @typedef {import('../data/local.js').Message} Message */
+/** @typedef {{ id?: string, user?: Partial<User>, message: string, timestamp?: number }} MessageInput */
+/** @typedef {Partial<Group>} GroupInput */
+
+/** @param {string} userId */
 function fetchData(userId) {
   groups.set(data.getGroups(userId));
   chats.set(data.getChats(userId));
@@ -8,117 +17,160 @@ function fetchData(userId) {
   users.set(data.getUsers(userId));
 }
 
+/** @param {string} id */
 function setCurrentUser(id) {
   currentUser.set(data.getUser(id));
 }
 
 function flushCurrentUser() {
   currentUser.set({});
+  groups.set([]);
+  chats.set([]);
+  contacts.set([]);
+  users.set([]);
+  currentGroup.set({});
+  currentChat.set({});
 }
 
+/** @param {string | undefined} groupId */
 function setCurrentGroup(groupId) {
-  currentGroup.set(getGroup(groupId));
-  currentChat.set(getChat(groupId));
+  if (!groupId) {
+    currentGroup.set({});
+    currentChat.set({});
+    return;
+  }
+
+  const group = getGroup(groupId);
+  currentGroup.set(group);
+  currentChat.set(group.id ? getChat(groupId) : {});
 }
 
-function getGroup (id) {
-  let group = {};
-
-  const unsubscribe = groups.subscribe(value => {
-    group = value.find( g => g.id === id);
-  });
-  unsubscribe();
-
-  return group || {};
+/**
+ * @param {string} id
+ * @returns {Partial<Group>}
+ */
+function getGroup(id) {
+  return get(groups).find((g) => g.id === id) || {};
 }
 
-
-function getChat(id){
-  let chat = {};
-
-  const unsubscribe = chats.subscribe(value => {
-    chat = value.find( c => c.id === id);
-  });
-  unsubscribe();
-
-  return chat || {};
+/**
+ * @param {string} id
+ * @returns {Chat}
+ */
+function getChat(id) {
+  return get(chats).find((c) => c.id === id) || { id, messages: [] };
 }
 
-function getUser(id){
+/**
+ * @param {string} id
+ * @returns {Partial<User>}
+ */
+function getUser(id) {
   return data.getUser(id);
 }
 
-function getContact(id){
-  let contact = {};
-
-  const unsubscribe = contacts.subscribe(value => {
-    contact = value.find( c => c.id === id);
-  });
-  unsubscribe();
-
-  return contact || {};
+/**
+ * @param {string} id
+ * @returns {Partial<User>}
+ */
+function getContact(id) {
+  return get(contacts).find((c) => c.id === id) || {};
 }
 
-function newMessage(groupId, newMessage) {
-  const chat = getChat(groupId) || {};
-
-  const updatedChat = {
-    ...chat,
-    messages: [
-      ...chat['messages'],
-      newMessage
-    ]
-  };
-
-  chats.update((chts) => {
-    return chts.map(cht => {
-      return cht.id === groupId ? updatedChat : cht;
-    });
-  });
-
-  currentChat.set(updatedChat);
-}
-
-function newGroup(group) {
-  // Warn: Id should be done server side in a proper way
-  group.id = 'grp0';
-
-  const newChat = {
-    id: group.id,
-    messages: []
+/**
+ * @param {string} groupId
+ * @param {MessageInput} message
+ */
+function newMessage(groupId, message) {
+  if (!groupId || !message) {
+    return;
   }
 
-  chats.update((chts) => {
-    return [...chts, newChat];
+  const chat = getChat(groupId);
+  const text = message.message ?? '';
+
+  /** @type {Message} */
+  const createdMessage = {
+    ...message,
+    id: message.id || crypto.randomUUID(),
+    user: message.user ?? {},
+    message: text,
+    timestamp: message.timestamp || Date.now(),
+  };
+
+  /** @type {Chat} */
+  const updatedChat = {
+    ...chat,
+    id: groupId,
+    messages: [...(chat?.messages ?? []), createdMessage],
+  };
+
+  chats.update((existingChats) => {
+    const exists = existingChats.some((cht) => cht.id === groupId);
+    if (!exists) {
+      return [...existingChats, updatedChat];
+    }
+    return existingChats.map((cht) => (cht.id === groupId ? updatedChat : cht));
   });
 
-  groups.update((grps) => {
-    return [...grps, group];
-  });
+  groups.update((existingGroups) =>
+    existingGroups.map((grp) => (grp.id === groupId ? { ...grp, lastMessage: text } : grp))
+  );
 
-  return group;
+  const activeGroup = get(currentGroup);
+  if (activeGroup?.id === groupId) {
+    currentGroup.set({ ...activeGroup, lastMessage: text });
+    currentChat.set(updatedChat);
+  }
 }
 
-function newContact(contactId) {
-  const contact = getContact(contactId);
+/**
+ * @param {GroupInput} group
+ * @returns {Group}
+ */
+function newGroup(group) {
+  const id = crypto.randomUUID();
 
+  /** @type {Group} */
+  const createdGroup = {
+    ...group,
+    id,
+    name: group.name ?? '',
+    description: group.description ?? '',
+    avatar: group.avatar ?? '',
+    groupType: group.groupType ?? 'group',
+    lastMessage: group.lastMessage ?? '',
+    members: group.members ? { ...group.members } : {},
+  };
+
+  /** @type {Chat} */
+  const emptyChat = {
+    id,
+    messages: [],
+  };
+
+  chats.update((existingChats) => [...existingChats, emptyChat]);
+  groups.update((existingGroups) => [...existingGroups, createdGroup]);
+
+  return createdGroup;
+}
+
+/** @param {string} contactId */
+function newContact(contactId) {
+  if (!contactId) {
+    return;
+  }
+
+  const contact = getContact(contactId);
   if (contact.id) {
-    console.log('contact already exist');
+    // Contact already exists.
     return;
   }
 
   const user = getUser(contactId);
-
   if (user.id) {
-    contacts.update((cntcts) => {
-      return [...cntcts, user];
-    })
-
-    return;
+    contacts.update((existingContacts) => [...existingContacts, /** @type {User} */ (user)]);
   }
-
-  console.log('user doesn\'t exist');
-  return;
 }
 
 export default {
@@ -128,5 +180,5 @@ export default {
   setCurrentGroup,
   newMessage,
   newGroup,
-  newContact
-}
+  newContact,
+};
