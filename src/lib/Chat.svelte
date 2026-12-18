@@ -1,84 +1,115 @@
 <script>
 import { WiredCard } from 'wired-elements';
-import { afterUpdate } from 'svelte';
 
-export let chat;
-export let currentUser;
+/** @typedef {import('../data/local.js').Chat} Chat */
+/** @typedef {import('../data/local.js').User} User */
 
-let chatDiv;
+/** @type {{ chat?: Partial<Chat>, currentUser?: Partial<User> }} */
+let { chat = {}, currentUser = {} } = $props();
 
-afterUpdate(() => {
-  const autoscroll = chatDiv && !((chatDiv.offsetHeight + chatDiv.scrollTop) > (chatDiv.scrollHeight - 1));
+let chatDiv = $state(null);
+let shouldAutoScroll = true;
+let lastChatId = null;
 
-  if(autoscroll) {
-    setTimeout(() => {
-      chatDiv.scrollTop = chatDiv.scrollHeight;
-    }, 1);
+const messages = $derived(chat?.messages ?? []);
+
+$effect.pre(() => {
+  const chatId = chat?.id ?? null;
+  void messages.length;
+
+  if (chatId !== lastChatId) {
+    shouldAutoScroll = true;
+    lastChatId = chatId;
+    return;
   }
+
+  if (chatDiv) {
+    const threshold = 48;
+    shouldAutoScroll =
+      chatDiv.scrollHeight - chatDiv.scrollTop - chatDiv.clientHeight <= threshold;
+  }
+});
+
+$effect(() => {
+  void chat?.id;
+  void messages.length;
+
+  if (!shouldAutoScroll || !chatDiv) return;
+
+  const frameId = requestAnimationFrame(() => {
+    if (chatDiv) {
+      chatDiv.scrollTop = chatDiv.scrollHeight;
+    }
+  });
+
+  return () => cancelAnimationFrame(frameId);
 });
 </script>
 
-<div class="blah-chat" bind:this={chatDiv}>
+<div class="blah-chat" bind:this={chatDiv} aria-live="polite">
   <p class="blah-chat__intro">Start of the conversation</p>
-  {#each chat.messages as msg}
-    <div class="{msg.user.name === currentUser.name ? 'blah-chat__message-self' : 'blah-chat__message-other'}">
-      <p>
-        <u>{msg.user.name === currentUser.name ? 'Me' : msg.user.name}</u>
+  {#each messages as msg, i (msg?.id || i)}
+    {@const isSelf = Boolean(msg?.user?.id && currentUser?.id && msg.user.id === currentUser.id)}
+    {@const senderName = isSelf ? 'Me' : (msg?.user?.name ?? 'Unknown')}
+    <div class={isSelf ? 'blah-chat__message-self' : 'blah-chat__message-other'}>
+      <p class="blah-chat__sender">
+        <strong class="blah-chat__sender-name">{senderName}</strong>
       </p>
       <wired-card>
-        {msg.message}
+        {msg?.message ?? ''}
       </wired-card>
     </div>
   {/each}
 </div>
 
-<style lang="scss">
+<style>
 .blah-chat {
-  width: calc(100% - 30px);
-  height: calc(100% - 30px);
+  box-sizing: border-box;
+  width: calc(100% - 16px);
+  height: calc(100% - 16px);
   margin: 8px;
   padding: 7px;
   border-radius: 10px;
   background-image: radial-gradient(circle, #c9c7c7 1px, transparent 0%);
   background-size: 15px 15px;
   overflow-x: hidden;
+  overflow-y: auto;
+}
 
-  &__intro {
-    color: red;
-    font-size: smaller;
-  }
-  &__message-self {
-    text-align: right;
-    color: navy;
-    margin-bottom: 25px;
+.blah-chat__intro {
+  color: red;
+  font-size: smaller;
+}
 
-    p {
-      width: 100%;
-      color: navy;
+.blah-chat__message-self {
+  text-align: right;
+  color: navy;
+  margin-bottom: 25px;
+}
 
-      u {
-        padding-right: 15px;
-        font-weight: bolder;
-        text-decoration: none;
-      }
-    }
-  }
+.blah-chat__message-self .blah-chat__sender {
+  width: 100%;
+  color: navy;
+}
 
-  &__message-other {
-    text-align: left;
-    color: teal;
-    margin-bottom: 25px;
+.blah-chat__message-self .blah-chat__sender-name {
+  padding-right: 15px;
+  font-weight: bolder;
+}
 
-    p {
-      width: 100%;
-      color: teal;
+.blah-chat__message-other {
+  text-align: left;
+  color: teal;
+  margin-bottom: 25px;
+}
 
-      u {
-        padding-left: 15px;
-        font-weight: bolder;
-        text-decoration: none;
-      }
-    }
-  }
+.blah-chat__message-other .blah-chat__sender {
+  width: 100%;
+  color: teal;
+}
+
+.blah-chat__message-other .blah-chat__sender-name {
+  padding-left: 15px;
+  font-weight: bolder;
 }
 </style>

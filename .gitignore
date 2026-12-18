@@ -2,3 +2,8 @@
 /dist/
 /.vscode/
 .DS_Store
+.env*
+*.local
+npm-debug.log*
+.idea/
+coverage/

@@ -1,70 +1,209 @@
 <script>
 import { WiredInput, WiredButton } from 'wired-elements';
-import { createEventDispatcher } from 'svelte';
-import ContactList from '../lib/ContactList.svelte';
+import ContactList from './ContactList.svelte';
 
-export let contacts = [];
+/** @typedef {import('../data/local.js').User} User */
+/** @typedef {import('../data/local.js').Group} Group */
 
-const dispatch = createEventDispatcher();
+/** @type {{ contacts?: User[], currentUser?: Partial<User>, onNewGroup?: (group: Partial<Group>) => void }} */
+let { contacts = [], currentUser = {}, onNewGroup } = $props();
 
-let name;
-let description;
-let avatar;
-let members = [];
+let name = $state('');
+let description = $state('');
+let avatar = $state('');
+/** @type {User[]} */
+let members = $state([]);
+let error = $state('');
 
 function addMember(member) {
-  const isNewMember = !members.some(mbr => mbr.id === member.id);
-
-  members = isNewMember ? [...members, member] : members;
-  members = members;
-
+  if (!member?.id) return;
+  if (!members.some((mbr) => mbr.id === member.id)) {
+    members = [...members, member];
+  }
 }
 
-function createGroup() {
-  const group = {
-    name: name.value || '',
-    description: description.value || '',
-    avatar: avatar.value || '',
+function removeMember(memberId) {
+  members = members.filter((mbr) => mbr.id !== memberId);
+}
+
+function isValidAvatarUrl(value) {
+  if (!value) return true;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function createGroup(e) {
+  e?.preventDefault();
+
+  const trimmedName = name.trim();
+  const trimmedDescription = description.trim();
+  const trimmedAvatar = avatar.trim();
+
+  if (!trimmedName) {
+    error = 'Please enter a group name.';
+    return;
+  }
+
+  if (!isValidAvatarUrl(trimmedAvatar)) {
+    error = 'Avatar URL must use https://.';
+    return;
+  }
+
+  error = '';
+
+  /** @type {Record<string, string>} */
+  const membersMap = {};
+  if (currentUser?.id) {
+    membersMap[currentUser.id] = 'admin';
+  }
+  for (const member of members) {
+    if (member?.id && member.id !== currentUser?.id) {
+      membersMap[member.id] = 'member';
+    }
+  }
+
+  onNewGroup?.({
+    name: trimmedName,
+    description: trimmedDescription,
+    avatar: trimmedAvatar,
     groupType: 'group',
     lastMessage: '',
-    members: [ ...members]
-  };
-  dispatch('newGroup', group);
+    members: membersMap
+  });
 }
 </script>
 
-<div class="blah-new-group">
-  <wired-input class="blah-new-group__name" bind:this="{name}" placeholder="Enter name"></wired-input>
-  <wired-input class="blah-new-group__description" bind:this="{description}" placeholder="Enter description"></wired-input>
-  <wired-input class="blah-new-group__avatar" bind:this="{avatar}" placeholder="Enter avatar url"></wired-input>
-  <p>
-    {#each members as member, i}
-      {member.name}
-      {#if i < members.length - 1}
-        <span>,&nbsp;</span>
-      {/if}
-    {:else}
-      Add members to the list...
-    {/each}
-  </p>
-  <ContactList contactList={contacts} on:selectContact={(e) => addMember(e.detail.contact)}/>
-  <wired-button on:click={(e) => createGroup()}>Create</wired-button>
-</div>
+<form class="blah-new-group" onsubmit={createGroup}>
+  <div class="blah-new-group__field">
+    <span class="blah-new-group__label">Group name</span>
+    <wired-input
+      class="blah-new-group__input"
+      aria-label="Group name"
+      placeholder="Enter name"
+      value={name}
+      oninput={(e) => (name = /** @type {any} */ (e.currentTarget).value ?? '')}
+    ></wired-input>
+  </div>
 
-<style style lang="scss">
+  <div class="blah-new-group__field">
+    <span class="blah-new-group__label">Description</span>
+    <wired-input
+      class="blah-new-group__input"
+      aria-label="Group description"
+      placeholder="Enter description"
+      value={description}
+      oninput={(e) => (description = /** @type {any} */ (e.currentTarget).value ?? '')}
+    ></wired-input>
+  </div>
+
+  <div class="blah-new-group__field">
+    <span class="blah-new-group__label">Avatar URL (https)</span>
+    <wired-input
+      class="blah-new-group__input"
+      aria-label="Group avatar URL"
+      placeholder="https://..."
+      value={avatar}
+      oninput={(e) => (avatar = /** @type {any} */ (e.currentTarget).value ?? '')}
+    ></wired-input>
+  </div>
+
+  {#if error}
+    <p class="blah-new-group__error" role="alert">{error}</p>
+  {/if}
+
+  <div class="blah-new-group__members">
+    {#each members as member (member.id)}
+      <span class="blah-new-group__member-chip">
+        <span>{member.name}</span>
+        <button
+          type="button"
+          class="blah-new-group__remove-member"
+          aria-label={`Remove ${member.name}`}
+          onclick={() => removeMember(member.id)}
+        >
+          ×
+        </button>
+      </span>
+    {:else}
+      <p class="blah-new-group__members-empty">Add members to the list...</p>
+    {/each}
+  </div>
+
+  <ContactList contactList={contacts} heading="Add members" onSelectContact={addMember} />
+
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <wired-button class="blah-new-group__submit" onclick={createGroup}>Create</wired-button>
+</form>
+
+<style>
 .blah-new-group {
   margin-top: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
 
-  &__name {
-    width: calc(100% - 20px);
-  }
+.blah-new-group__field {
+  width: calc(100% - 20px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
 
-  &__description {
-    width: calc(100% - 20px);
-  }
+.blah-new-group__label {
+  font-size: 0.8rem;
+}
 
-  &__avatar {
-    width: calc(100% - 20px);
-  }
+.blah-new-group__input {
+  width: 100%;
+}
+
+.blah-new-group__error {
+  color: #b00020;
+  font-size: 0.85rem;
+  margin: 4px 0;
+}
+
+.blah-new-group__members {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  width: calc(100% - 20px);
+  margin: 4px 0;
+}
+
+.blah-new-group__members-empty {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.blah-new-group__member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid #666;
+  border-radius: 12px;
+  font-size: 0.85rem;
+}
+
+.blah-new-group__remove-member {
+  background: none;
+  border: none;
+  padding: 0 2px;
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+}
+
+.blah-new-group__submit {
+  margin-top: 8px;
 }
 </style>
